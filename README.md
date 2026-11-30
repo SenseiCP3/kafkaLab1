@@ -75,6 +75,18 @@ docker compose ps          # kafka and jobmanager/taskmanager should be "running
 
 The first build downloads Flink's Python dependencies and takes a few minutes. The `kafka-init` container creates the `lab-messages` topic (3 partitions) and then exits.
 
+To view documentaions:
+```bash
+docker compose exec taskmanager /opt/pyflink-venv/bin/python -c "from pyflink.datastream import DataStream; help(DataStream.process)"
+```
+
+To start registering jobs with the job manager:
+```bash
+docker compose exec jobmanager /opt/flink/bin/flink run -d -py /opt/jobs/kafka_to_print.py
+docker compose exec jobmanager /opt/flink/bin/flink run -d -py /opt/jobs/chunks_to_json.py
+```
+
+
 ### Terminal 2 — Flink output (leave running)
 
 ```bash
