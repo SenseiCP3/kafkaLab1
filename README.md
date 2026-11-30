@@ -10,8 +10,9 @@ A small playground for sending messages through Kafka with a Python producer/con
 | --- | --- |
 | `docker-compose.yml` | Kafka broker (KRaft, no ZooKeeper), topic init, Flink JobManager + TaskManager |
 | `flink/Dockerfile` | Flink 2.3 image with PyFlink and the Kafka SQL connector |
-| `flink/jobs/kafka_to_print.py` | PyFlink job: reads `lab-messages` and prints each record |
-| `kafka_lab/common.py` | Broker/topic settings and the message shape (**edit this to change your message**) |
+| `flink/jobs/kafka_to_print.py` | PyFlink job: reads `lab-messages` and prints each chunk as it arrives |
+| `flink/jobs/aggregate_chunks.py` | PyFlink job: reassembles chunks by `msg_id` and prints each message once it is complete |
+| `kafka_lab/common.py` | Broker/topic settings and the message shape (**edit `build_chunks` to change your message**) |
 | `kafka_lab/producer.py` | Basic producer (`confluent-kafka`) |
 | `kafka_lab/consumer.py` | Basic consumer (`confluent-kafka`) |
 | `requirements.txt` | Python deps (`confluent-kafka`) |
@@ -97,7 +98,13 @@ python -m kafka_lab.producer                      # 10 messages, 1 second apart
 python -m kafka_lab.producer --count 50 --interval 0.2
 ```
 
-Each message is printed by the producer on delivery and by the consumer on arrival. Watch Terminal 2 at the same time to see Flink pick them up.
+Each logical message is split into 1 to 5 chunks. Every chunk has the same `msg_id` (a UUID), and its `text` says which chunk it is, for example `hello #3 chunk 2 of 4`. The fields are:
+
+- `msg_id`: UUID shared by all chunks of one message
+- `partial_msg_idx`: 1-based chunk index
+- `partial_total`: how many chunks the message has
+
+The producer prints each chunk on delivery and the consumer prints it on arrival. Watch Terminal 2 at the same time to see Flink pick them up.
 
 ## Running the Flink job
 
@@ -129,12 +136,24 @@ Notes:
 - Use `--count 30 --interval 0`. Each key maps to a partition, so you'll see messages land across the 3 partitions.
 - Cancel the Flink job, produce messages, resubmit it. It starts from the earliest offset and replays the backlog.
 
+## Aggregating chunks
+
+`flink/jobs/aggregate_chunks.py` is a separate job that reads the same topic in its own consumer group. It groups records by `msg_id` and prints one row per message, only after all `partial_total` chunks have arrived. Incomplete messages print nothing.
+
+Submit it the same way as the other job:
+
+```bash
+docker compose exec jobmanager /opt/flink/bin/flink run -d -py /opt/jobs/aggregate_chunks.py
+```
+
+Its output appears in Terminal 2 as `msg_id, total_chunks, chunks`. You can run both jobs at once.
+
 ## Changing the message
 
-The message is defined in one place, `kafka_lab/common.py::build_message`, and parsed by the Flink table schema in `flink/jobs/kafka_to_print.py`.
+The message is defined in one place, `kafka_lab/common.py::build_chunks`, and parsed by the Flink table schemas in `flink/jobs/`.
 
-1. Edit `build_message` (and `decode` if you need custom parsing).
-2. Edit the `CREATE TABLE lab_messages (...)` columns in `flink/jobs/kafka_to_print.py` to match the new JSON fields.
+1. Edit `build_chunks` (and `decode` if you need custom parsing).
+2. Edit the `CREATE TABLE lab_messages (...)` columns in each job under `flink/jobs/` to match the new JSON fields.
 3. Re-submit the Flink job (cancel the old one first). The Python side needs no restart.
 
 With `json.ignore-parse-errors = 'true'`, records that don't match the Flink schema are silently dropped rather than failing the job. Keep the two in sync.

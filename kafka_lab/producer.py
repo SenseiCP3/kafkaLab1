@@ -11,7 +11,7 @@ import time
 
 from confluent_kafka import Producer
 
-from kafka_lab.common import BOOTSTRAP_SERVERS, TOPIC, build_message, encode
+from kafka_lab.common import BOOTSTRAP_SERVERS, TOPIC, build_chunks, encode
 
 
 def delivery_report(err, msg) -> None:
@@ -34,16 +34,19 @@ def main() -> None:
     print(f"[producer] sending {args.count} message(s) to '{TOPIC}' at {BOOTSTRAP_SERVERS}")
 
     for i in range(1, args.count + 1):
-        message = build_message(i, f"hello #{i}")
-        # Keying by id spreads messages across partitions and keeps each id on one partition.
-        producer.produce(
-            TOPIC,
-            key=str(i).encode("utf-8"),
-            value=encode(message),
-            on_delivery=delivery_report,
-        )
-        producer.poll(0)  # serve delivery callbacks
-        time.sleep(args.interval)
+        chunks = build_chunks(i)
+        # Key every chunk by msg_id: chunks of one message land on the same partition,
+        # in order, so a consumer can reassemble them.
+        key = chunks[0]["msg_id"].encode("utf-8")
+        for chunk in chunks:
+            producer.produce(
+                TOPIC,
+                key=key,
+                value=encode(chunk),
+                on_delivery=delivery_report,
+            )
+            producer.poll(0)  # serve delivery callbacks
+            time.sleep(args.interval)
 
     remaining = producer.flush(10)
     if remaining:

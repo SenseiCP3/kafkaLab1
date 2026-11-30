@@ -1,4 +1,4 @@
-"""Minimal PyFlink job: read the lab topic from Kafka and print each message.
+"""Minimal PyFlink job: read the lab topic from Kafka and print each chunk as it arrives.
 
 Output goes to the TaskManager log (the `print` sink), not to your terminal:
     docker compose logs -f taskmanager
@@ -18,11 +18,13 @@ TOPIC = "lab-messages"
 def main() -> None:
     t_env = TableEnvironment.create(EnvironmentSettings.in_streaming_mode())
 
-    # Must match the JSON produced by kafka_lab/common.py::build_message.
+    # Must match the JSON produced by kafka_lab/common.py::build_chunks.
     t_env.execute_sql(f"""
         CREATE TABLE lab_messages (
-            id BIGINT,
+            msg_id STRING,
             `text` STRING,
+            partial_msg_idx INT,
+            partial_total INT,
             sent_at STRING
         ) WITH (
             'connector' = 'kafka',
@@ -36,9 +38,11 @@ def main() -> None:
     """)
 
     t_env.execute_sql("""
-        CREATE TABLE printed_messages (
-            id BIGINT,
+        CREATE TABLE printed_chunks (
+            msg_id STRING,
             `text` STRING,
+            partial_msg_idx INT,
+            partial_total INT,
             sent_at STRING
         ) WITH (
             'connector' = 'print'
@@ -47,8 +51,8 @@ def main() -> None:
 
     # Continuous query: runs until cancelled. execute_sql returns once the job is submitted.
     t_env.execute_sql("""
-        INSERT INTO printed_messages
-        SELECT id, UPPER(`text`), sent_at FROM lab_messages
+        INSERT INTO printed_chunks
+        SELECT msg_id, UPPER(`text`), partial_msg_idx, partial_total, sent_at FROM lab_messages
     """)
 
 
